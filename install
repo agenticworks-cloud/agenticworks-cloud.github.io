@@ -32,8 +32,8 @@
 set -u
 
 # Agentic Works' version and its .vsix's SHA-256: written in by `make release`. A copy without them refuses the Agentic Works step.
-AGENTIC_WORKS_VERSION="1.1.3"
-AGENTIC_WORKS_SHA256="e922eabcb30cbb667530aecad61f55ebcd29b58765f7b9419fdbfacf68c4cbee"
+AGENTIC_WORKS_VERSION="1.1.4"
+AGENTIC_WORKS_SHA256="54d3259eee8f16fa316057da94afe68e32604b4ad6994e98cbab1965a5fe8972"
 AGENTIC_WORKS_ID="agenticworks.agentic-works"
 AGENTIC_WORKS_VSIX_URL=${AGENTIC_WORKS_INSTALL_VSIX_URL:-"https://github.com/agenticworks-cloud/agentic-works/releases/download/v$AGENTIC_WORKS_VERSION/agentic-works-$AGENTIC_WORKS_VERSION.vsix"}
 LATEST_INSTALLER="https://github.com/agenticworks-cloud/agentic-works/releases/latest/download/agentic-works-install.sh"
@@ -286,9 +286,26 @@ check_platform() {
 
 # ---- VS Code -------------------------------------------------------------------------------------------------
 
-find_code() {  # sets CODE to VS Code's CLI; false when VS Code isn't installed
-  if command -v code > /dev/null 2>&1; then
-    CODE=$(command -v code)
+is_cursor() {  # true when $1, or what it links to, lives in a Cursor folder: Cursor can install a `code` that opens Cursor
+  local resolved
+  resolved=$(readlink -f "$1" 2> /dev/null) || resolved=$1
+  case "$(printf '%s %s' "$1" "$resolved" | tr '[:upper:]' '[:lower:]')" in */cursor*) return 0 ;; esac
+  return 1
+}
+
+CURSOR_CODE=""  # a `code` on the PATH that opens Cursor, passed over
+find_code() {  # sets CODE to VS Code's CLI; false when VS Code isn't installed. A Cursor `code` is never taken for it.
+  local c found=""
+  CURSOR_CODE=""
+  while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    if is_cursor "$c"; then [ -n "$CURSOR_CODE" ] || CURSOR_CODE=$c; continue; fi
+    found=$c; break
+  done <<EOF_CODE
+$(type -ap code 2> /dev/null)
+EOF_CODE
+  if [ -n "$found" ]; then
+    CODE=$found
   elif [ "$OS" = macos ] && [ -x "$MAC_CODE" ]; then
     CODE=$MAC_CODE
   else
@@ -455,6 +472,7 @@ install_fedora_ssl() {  # sets SSL_FAILED, the step's detail, when it fails
 ensure_vscode() {
   skipped vscode "VS Code" && return 0
   step_begin "VS Code"
+  find_code; [ -z "$CURSOR_CODE" ] || step_say "The code command on your PATH opens Cursor; Agentic Works uses VS Code's own."
   if find_code; then
     if ! fedora_needs_ssl; then
       step_end already
