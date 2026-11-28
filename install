@@ -33,8 +33,8 @@
 set -u
 
 # Agentic Works' version and its .vsix's SHA-256: written in by `make release`. A copy without them refuses the Agentic Works step.
-AGENTIC_WORKS_VERSION="1.1.13"
-AGENTIC_WORKS_SHA256="fa9ef696ea490d9730d5cb767efc0688cb1e01993c6441479f977de4c7d6658f"
+AGENTIC_WORKS_VERSION="1.1.14"
+AGENTIC_WORKS_SHA256="8b43498800ef2274055e06aedb75f46e2b0ada6c63ba9845252a062dafb18baa"
 AGENTIC_WORKS_ID="agenticworks.agentic-works"
 AGENTIC_WORKS_VSIX_URL=${AGENTIC_WORKS_INSTALL_VSIX_URL:-"https://github.com/agenticworks-cloud/agentic-works/releases/download/v$AGENTIC_WORKS_VERSION/agentic-works-$AGENTIC_WORKS_VERSION.vsix"}
 LATEST_INSTALLER="https://github.com/agenticworks-cloud/agentic-works/releases/latest/download/agentic-works-install.sh"
@@ -497,7 +497,14 @@ ensure_vscode() {
         return 0
       fi
       HOMEBREW_USED=1
-      run "$(brew_bin)" install --cask visual-studio-code ;;
+      # Homebrew's cask links VS Code's `code` into Homebrew's bin folder. Not where `code` opens Cursor (1.1.14): the
+      # link could come before Cursor's on the PATH, and where Cursor's is in that folder already (an Intel Mac has
+      # /usr/local/bin for both) Homebrew stops at it, "It seems there is already a Binary", and takes VS Code out again
+      if [ -n "$CURSOR_CODE" ]; then
+        run "$(brew_bin)" install --cask --no-binaries visual-studio-code
+      else
+        run "$(brew_bin)" install --cask visual-studio-code
+      fi ;;
     ubuntu|debian) install_vscode_apt ;;
     rhel|fedora) install_vscode_dnf ;;
   esac
@@ -535,6 +542,13 @@ ensure_path() {  # `code` on PATH for this run and, through one marked block in 
   local label="code on the PATH" profile short dir brew lines
   skipped path "$label" && return 0
   step_begin "$label"
+  # `code` opens Cursor, as the PATH stands (1.1.14): it is left to, for this run and for new terminals, and the line
+  # says so on every run. Nothing here needs VS Code's on the PATH: it is run by its full path ($CODE)
+  find_code
+  if [ -n "$CURSOR_CODE" ]; then
+    step_end skipped "your code command opens Cursor; left as it is"
+    return 0
+  fi
   profile=$(shell_profile)
   short=${profile#"$HOME"/}
   if [ -f "$profile" ] && grep -qxF "$PATH_MARK" "$profile"; then
