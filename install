@@ -33,8 +33,8 @@
 set -u
 
 # Agentic Works' version and its .vsix's SHA-256: written in by `make release`. A copy without them refuses the Agentic Works step.
-AGENTIC_WORKS_VERSION="1.1.15"
-AGENTIC_WORKS_SHA256="8875d9706467b3ec303e25dc2cdd3500340f4be424e8c18aee465179c1750193"
+AGENTIC_WORKS_VERSION="1.1.16"
+AGENTIC_WORKS_SHA256="79f281a91595b6950bb8b447a7f5f1a69aba47fad7f259f5baf712b48e9c0df8"
 AGENTIC_WORKS_ID="agenticworks.agentic-works"
 AGENTIC_WORKS_VSIX_URL=${AGENTIC_WORKS_INSTALL_VSIX_URL:-"https://github.com/agenticworks-cloud/agentic-works/releases/download/v$AGENTIC_WORKS_VERSION/agentic-works-$AGENTIC_WORKS_VERSION.vsix"}
 LATEST_INSTALLER="https://github.com/agenticworks-cloud/agentic-works/releases/latest/download/agentic-works-install.sh"
@@ -1285,6 +1285,10 @@ WANTED_SETTINGS = {
     "workbench.startupEditor": "none",
     "workbench.secondarySideBar.defaultVisibility": "hidden",
     "workbench.activityBar.location": "top",
+    # a file opened from the Explorer gets a tab of its own, and the group whose last file closes stays where it is,
+    # so the Claude tab's group keeps its place on the right (note 102)
+    "workbench.editor.enablePreview": False,
+    "workbench.editor.closeEmptyGroups": False,
 }
 # --codebase-search: the installer's question answered yes (default); added only when absent, like the rest
 CODEBASE_SEARCH = {"agents.codebaseIndex.enabled": True}
