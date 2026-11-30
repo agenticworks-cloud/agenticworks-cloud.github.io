@@ -35,8 +35,8 @@
 set -u
 
 # Agentic Works' version and its .vsix's SHA-256: written in by `make release`. A copy without them refuses the Agentic Works step.
-AGENTIC_WORKS_VERSION="1.1.20"
-AGENTIC_WORKS_SHA256="6058c1200f7db80487defead395387ead7ae4867d8e211db80b7ee85b433648e"
+AGENTIC_WORKS_VERSION="1.1.21"
+AGENTIC_WORKS_SHA256="eadd5fecd804657bf065764f89367f61fa56b078500b87e7e84605533e33cb8b"
 AGENTIC_WORKS_ID="agenticworks.agentic-works"
 AGENTIC_WORKS_VSIX_URL=${AGENTIC_WORKS_INSTALL_VSIX_URL:-"https://github.com/agenticworks-cloud/agentic-works/releases/download/v$AGENTIC_WORKS_VERSION/agentic-works-$AGENTIC_WORKS_VERSION.vsix"}
 LATEST_INSTALLER="https://github.com/agenticworks-cloud/agentic-works/releases/latest/download/agentic-works-install.sh"
@@ -1502,6 +1502,12 @@ HIDDEN_VIEWLETS = [
 HIDDEN_COMMANDS_KEY = "menu.hiddenCommands"
 HIDDEN_TITLE_COMMANDS = ["claude-vscode.editor.openLast", "claude-vscode.terminal.open", "chatgpt.openSidebar"]
 
+# The panel's Debug Console tab (Sean, 2026-11-29), as Run and Debug's icon is hidden above. Hidden as a right-click on
+# the tab would: VS Code keeps the panel's tabs in state.vscdb as it keeps the activity bar's icons (the same composite
+# bar, under another key), unpinned ones hidden and those it doesn't list shown; there is no setting for it.
+PANELS_KEY = "workbench.panel.pinnedPanels"
+HIDDEN_PANELS = ["workbench.panel.repl"]
+
 
 def hidden_commands(value: Optional[str]) -> Optional[str]:
     """menu.hiddenCommands with the vendor title buttons added to EditorTitle; None when the value isn't such JSON."""
@@ -1514,6 +1520,18 @@ def hidden_commands(value: Optional[str]) -> Optional[str]:
     title = data.get("EditorTitle", [])
     data["EditorTitle"] = title + [c for c in HIDDEN_TITLE_COMMANDS if c not in title]
     return json.dumps(data)
+
+
+def hidden_panels(value: Optional[str]) -> Optional[str]:
+    """workbench.panel.pinnedPanels with Debug Console hidden, other entries kept; None when the value isn't such JSON."""
+    try:
+        data = json.loads(value) if value else []
+    except ValueError:
+        return None
+    if not isinstance(data, list):
+        return None
+    kept = [e for e in data if not (isinstance(e, dict) and e.get("id") in HIDDEN_PANELS)]
+    return json.dumps(kept + [{"id": pid, "pinned": False, "visible": False} for pid in HIDDEN_PANELS])
 
 
 def user_dir() -> Path:
@@ -2007,8 +2025,8 @@ def maximize_first_window(storage: Path) -> None:
 
 
 def cmd_vscode_layout(_args: argparse.Namespace) -> int:
-    """Write the activity-bar layout once, recorded in the same transaction; later runs, and a VS Code that
-    already has a layout, are left alone."""
+    """Write the activity-bar layout, the hidden title-bar buttons and the panel's hidden tab once, recorded in the
+    same transaction; later runs, and a VS Code that already has a layout, are left alone."""
     db = target_dir() / "globalStorage" / "state.vscdb"
     if layout_recorded(db):
         print("already set")
@@ -2030,6 +2048,10 @@ def cmd_vscode_layout(_args: argparse.Namespace) -> int:
         hidden = hidden_commands(row[0] if row else None)
         if hidden is not None:
             con.execute("INSERT INTO ItemTable (key, value) VALUES (?, ?)", (HIDDEN_COMMANDS_KEY, hidden))
+        row = con.execute("SELECT value FROM ItemTable WHERE key = ?", (PANELS_KEY,)).fetchone()
+        panels = hidden_panels(row[0] if row else None)
+        if panels is not None:
+            con.execute("INSERT INTO ItemTable (key, value) VALUES (?, ?)", (PANELS_KEY, panels))
         con.execute("INSERT INTO ItemTable (key, value) VALUES (?, ?)", (LAYOUT_RECORD_KEY, written))
         con.commit()
     finally:
@@ -2064,6 +2086,73 @@ def cmd_vscode_no_onboarding(_args: argparse.Namespace) -> int:
     return EXIT_DONE
 
 
+# The company's own mark on the AI activity bar (note 101): VS Code takes that icon from Agentic Works' manifest, as this
+# file in its folder (the bird as shipped), and reads it as a window starts. Agentic Works copies its company file's
+# icons.ai over it as it starts, shown from the start after; the installer does it before the first.
+AGENTIC_WORKS_FOLDERS = "agenticworks.agentic-works-*"  # an installed Agentic Works, as VS Code names its folder
+AI_ICON = Path("parts", "agents", "media", "ai.svg")
+BAD_AI_ICON = "the company file's icons.ai isn't an .svg file beside it, or { light, dark } of them"
+
+
+def company_file() -> Path:
+    """The company file, where Agentic Works looks for it (src/company.js)."""
+    override = os.environ.get("AGENTIC_WORKS_COMPANY_FILE")
+    return Path(override) if override else Path.home() / ".config" / "agentic-works" / "company.json"
+
+
+def company_ai_icon() -> Tuple[Optional[Path], bool]:
+    """The light file of the company file's icons.ai, as Agentic Works reads it (src/company.js): an .svg named from the
+    company file's folder (or a ~/ path), one file or { light, dark }, both there. (None, False) when there's no company
+    file Agentic Works reads (a JSON object with a name) or no icons.ai in it; (None, True) when icons.ai is bad."""
+    path = company_file()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # absent or unreadable; not UTF-8 or not JSON (both ValueErrors)
+        return None, False
+    if not isinstance(data, dict) or not isinstance(data.get("name"), str) or not data["name"]:
+        return None, False
+    icons = data.get("icons")
+    if not isinstance(icons, dict) or "ai" not in icons:
+        return None, False
+    folder = Path(os.path.abspath(str(path))).parent  # as path.resolve has it: a symlink is not followed
+
+    def svg(name: object) -> Optional[Path]:
+        if not isinstance(name, str) or not name.lower().endswith(".svg"):
+            return None
+        found = Path.home() / name[2:] if name.startswith("~/") else folder / name  # an absolute name is itself
+        return found if found.is_file() else None
+
+    entry = icons["ai"]
+    light = svg(entry.get("light") if isinstance(entry, dict) else entry)
+    dark = svg(entry.get("dark") if isinstance(entry, dict) else entry)
+    return (light, False) if light and dark else (None, True)
+
+
+def cmd_ai_icon(_args: argparse.Namespace) -> int:
+    """The company's mark as each installed Agentic Works' AI activity bar icon, before VS Code starts. Prints nothing
+    when the company file names none."""
+    mark, bad = company_ai_icon()
+    if bad:
+        print(BAD_AI_ICON)
+        return EXIT_SKIPPED
+    if mark is None:
+        return EXIT_DONE
+    folders = sorted(extensions_dir().glob(AGENTIC_WORKS_FOLDERS))
+    if not folders:
+        print(f"Agentic Works isn't installed in {extensions_dir()}")
+        return EXIT_SKIPPED
+    icons = [folder / AI_ICON for folder in folders if (folder / AI_ICON).is_file()]
+    if not icons:  # one older than the company's icon: its manifest shows the bird's own file, which stays the bird
+        print("the Agentic Works installed here is too old to show it")
+        return EXIT_SKIPPED
+    want = mark.read_bytes()
+    changed = [icon for icon in icons if icon.read_bytes() != want]
+    for icon in changed:
+        _write_atomic(icon, want)
+    print(f"the company's mark, {mark.name}" if changed else "already set")
+    return EXIT_DONE
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agentic-works-install-helper", description=__doc__)
     parser.add_argument("--profile", metavar="NAME", help="the VS Code profile the settings and layout go into")
@@ -2082,6 +2171,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub.add_parser("vscode-no-onboarding", help="turn VS Code's first-launch welcome off in the user's own settings.json"
                    ).set_defaults(func=cmd_vscode_no_onboarding)
+    sub.add_parser("ai-icon", help="copy the company file's icons.ai over each installed Agentic Works' AI activity bar "
+                   "icon").set_defaults(func=cmd_ai_icon)
     running = sub.add_parser("vscode-running",
                              help="done when a `code` run now opens a window in a VS Code already running, skipped when not")
     running.add_argument("--code-version", required=True, metavar="VERSION",
@@ -2277,10 +2368,35 @@ apply_settings() {  # the look's keys, and codebase search when asked for, each 
   fi
 }
 
-apply_icons() {  # the activity bar's icons and the vendor buttons on editor title bars, only on a VS Code never started (its state.vscdb has no layout yet)
-  look_step icons "Icons" vscode-layout "activity bar and editor title bar trimmed" "couldn't write the icon layout; see $LOG"
+apply_icons() {  # the activity bar's icons, the vendor buttons on editor title bars and the panel's Debug Console, only on a VS Code never started (its state.vscdb has no layout yet)
+  look_step icons "Icons" vscode-layout "activity bar, editor title bar and panel trimmed" "couldn't write the icon layout; see $LOG"
   case $STEP_RESULT:$HELPER_OUT in
-    skipped:*"already has an icon layout"*) step_say "to hide an icon or a title-bar button yourself, right-click it" ;;
+    skipped:*"already has an icon layout"*) step_say "to hide an icon, a title-bar button or a panel tab yourself, right-click it" ;;
+  esac
+}
+
+apply_ai_icon() {  # the company's own mark on the AI activity bar (note 101): its company file's icons.ai, copied over
+  # each installed Agentic Works' own icon before VS Code starts. A line only when the helper says something, so none
+  # without a company file or with one naming no mark; --skip icons leaves it out too.
+  local company=${AGENTIC_WORKS_COMPANY_FILE:-$HOME/.config/agentic-works/company.json} rc
+  skip_named icons && return 0
+  [ -z "$CLASH" ] || return 0  # Agentic Works was not installed: the Icons line said so
+  [ -f "$company" ] || return 0
+  python_ok || return 0  # the Icons line said why; Agentic Works puts the mark in as it starts, shown from the start after
+  if [ "$DRY_RUN" = 1 ]; then
+    step_begin "AI icon"
+    run_helper ai-icon
+    step_end done "dry run"
+    return 0
+  fi
+  run_helper ai-icon
+  rc=$?
+  [ "$rc" = 0 ] && [ -z "$HELPER_OUT" ] && return 0
+  step_begin "AI icon"
+  case $rc in
+    0) if [ "$HELPER_OUT" = "already set" ]; then step_end already; else step_end done "$HELPER_OUT"; fi ;;
+    2) step_end skipped "${HELPER_OUT%.}" ;;
+    *) step_end failed "couldn't put the company's mark in; see $LOG" ;;
   esac
 }
 
@@ -2548,6 +2664,7 @@ main() {  # the steps, in order
   ensure_homebrew_path
   apply_settings
   apply_icons
+  apply_ai_icon
   finish
   open_vscode
   [ "$N_FAIL" = 0 ]
