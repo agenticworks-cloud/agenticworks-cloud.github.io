@@ -35,8 +35,8 @@
 set -u
 
 # Agentic Works' version and its .vsix's SHA-256: written in by `make release`. A copy without them refuses the Agentic Works step.
-AGENTIC_WORKS_VERSION="1.1.32"
-AGENTIC_WORKS_SHA256="8ae123fd915372e9dbc0c50ffb73b64deecc7a3fc15a4109e23e6a3eea209394"
+AGENTIC_WORKS_VERSION="1.1.33"
+AGENTIC_WORKS_SHA256="0422611fc9c9a577580fea35d1d95008c472cab9ba221e7757348383d2ecbeb2"
 AGENTIC_WORKS_ID="agenticworks.agentic-works"
 AGENTIC_WORKS_VSIX_URL=${AGENTIC_WORKS_INSTALL_VSIX_URL:-"https://github.com/agenticworks-cloud/agentic-works/releases/download/v$AGENTIC_WORKS_VERSION/agentic-works-$AGENTIC_WORKS_VERSION.vsix"}
 LATEST_INSTALLER="https://github.com/agenticworks-cloud/agentic-works/releases/latest/download/agentic-works-install.sh"
