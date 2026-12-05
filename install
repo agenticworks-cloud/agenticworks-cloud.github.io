@@ -35,8 +35,8 @@
 set -u
 
 # Agentic Works' version and its .vsix's SHA-256: written in by `make release`. A copy without them refuses the Agentic Works step.
-AGENTIC_WORKS_VERSION="1.1.35"
-AGENTIC_WORKS_SHA256="81d9513e5f2d65c07296a4440ded14ff5967f95b6a96a93292ca9ba862fb4b0a"
+AGENTIC_WORKS_VERSION="1.1.36"
+AGENTIC_WORKS_SHA256="615f2dc7393c702f4142031f2588c7a000ff4f40aa7a8aed12d43210cfe7d921"
 AGENTIC_WORKS_ID="agenticworks.agentic-works"
 AGENTIC_WORKS_VSIX_URL=${AGENTIC_WORKS_INSTALL_VSIX_URL:-"https://github.com/agenticworks-cloud/agentic-works/releases/download/v$AGENTIC_WORKS_VERSION/agentic-works-$AGENTIC_WORKS_VERSION.vsix"}
 LATEST_INSTALLER="https://github.com/agenticworks-cloud/agentic-works/releases/latest/download/agentic-works-install.sh"
@@ -1509,13 +1509,25 @@ SHOWN_VIEWLETS = [
     "workbench.view.extension.chirp",
     "workbench.view.extension.jay",
 ]
-HIDDEN_VIEWLETS = [
-    "workbench.view.scm",
-    "workbench.view.debug",
-    "workbench.view.testing",
-    "workbench.view.extension.claude-sidebar",
-    "workbench.view.extension.claude-sessions-sidebar",
+VENDOR_VIEWLETS = ["workbench.view.extension.claude-sidebar", "workbench.view.extension.claude-sessions-sidebar"]
+HIDDEN_VIEWLETS = ["workbench.view.scm", "workbench.view.debug", "workbench.view.testing"] + VENDOR_VIEWLETS
+# A company file's activityBar (note 102) names its icons by these names: those shown in its order, the others here
+# hidden, Claude Code's and Codex's too; other extensions' icons are left to VS Code. A list of pairs, as 3.6's dicts
+# keep no order.
+ACTIVITY_BAR = [
+    ("explorer", "workbench.view.explorer"),
+    ("search", "workbench.view.search"),
+    ("scm", "workbench.view.scm"),
+    ("debug", "workbench.view.debug"),
+    ("testing", "workbench.view.testing"),
+    ("extensions", "workbench.view.extensions"),
+    ("ai", "workbench.view.extension.perch"),
+    ("teams", "workbench.view.extension.chirp"),
+    ("jira", "workbench.view.extension.jay"),
+    ("repos", "workbench.view.extension.gannet"),
 ]
+BAD_ACTIVITY_BAR = ("the company file's activityBar isn't a list of %s; the default icons were written"
+                    % ", ".join(name for name, _ in ACTIVITY_BAR))
 
 # Claude Code's and Codex's "open" buttons, which they put on every editor's title bar (Get started included; Sean,
 # 2026-11-25). Hidden as a right-click in the title bar would: VS Code keeps that per profile in state.vscdb, as
@@ -1899,11 +1911,17 @@ def cmd_vscode_settings(args: argparse.Namespace) -> int:
     return EXIT_DONE
 
 
-def layout_entry(existing: List[Dict], hidden_extra: List[str]) -> List[Dict]:
-    entry = [{"id": vid, "pinned": True, "visible": True, "order": i} for i, vid in enumerate(SHOWN_VIEWLETS)]
-    hidden = HIDDEN_VIEWLETS + [vid for vid in hidden_extra if vid not in HIDDEN_VIEWLETS]
+def layout_entry(existing: List[Dict], hidden_extra: List[str], shown: Optional[List[str]] = None) -> List[Dict]:
+    """The activity bar: shown pinned in its order, and hidden the rest of ACTIVITY_BAR and the vendors' icons; without
+    shown, the default's (Repos left to VS Code). hidden_extra (Codex's) hidden too; the rest of existing kept."""
+    if shown is None:
+        shown, hidden = SHOWN_VIEWLETS, HIDDEN_VIEWLETS
+    else:
+        hidden = [vid for _, vid in ACTIVITY_BAR if vid not in shown] + VENDOR_VIEWLETS
+    entry = [{"id": vid, "pinned": True, "visible": True, "order": i} for i, vid in enumerate(shown)]
+    hidden = hidden + [vid for vid in hidden_extra if vid not in hidden]
     entry += [{"id": vid, "pinned": False, "visible": False} for vid in hidden]
-    managed = set(SHOWN_VIEWLETS) | set(hidden)
+    managed = set(shown) | set(hidden)
     entry += [e for e in existing if e.get("id") not in managed]
     return entry
 
@@ -2067,11 +2085,13 @@ def cmd_vscode_layout(_args: argparse.Namespace) -> int:
     if vscode_running():
         print("VS Code is running: quit VS Code and rerun.")
         return EXIT_SKIPPED
+    names, bad = company_activity_bar()
     db.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(str(db))  # a Path only from 3.7
     try:
         con.execute("CREATE TABLE IF NOT EXISTS ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)")
-        entry = layout_entry([], codex_container_ids())
+        known = dict(ACTIVITY_BAR)
+        entry = layout_entry([], codex_container_ids(), [known[name] for name in names] if names else None)
         written = datetime.now(timezone.utc).isoformat(timespec="seconds")
         con.execute("INSERT INTO ItemTable (key, value) VALUES (?, ?)", (PINNED_KEY, json.dumps(entry)))
         row = con.execute("SELECT value FROM ItemTable WHERE key = ?", (HIDDEN_COMMANDS_KEY,)).fetchone()
@@ -2087,6 +2107,10 @@ def cmd_vscode_layout(_args: argparse.Namespace) -> int:
     finally:
         con.close()
     maximize_first_window(_storage())  # the app's windows: storage.json is the user's own, whatever the profile
+    if names:
+        print("the company file's activity bar: " + ", ".join(names))
+    elif bad:
+        print(BAD_ACTIVITY_BAR)
     return EXIT_DONE
 
 
@@ -2130,21 +2154,44 @@ def company_file() -> Path:
     return Path(override) if override else Path.home() / ".config" / "agentic-works" / "company.json"
 
 
+def company_data() -> Optional[Dict]:
+    """The company file when Agentic Works reads it (src/company.js): a JSON object with a name; else None."""
+    try:
+        data = json.loads(company_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # absent or unreadable; not UTF-8 or not JSON (both ValueErrors)
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("name"), str) or not data["name"]:
+        return None
+    return data
+
+
+def company_activity_bar() -> Tuple[Optional[List[str]], bool]:
+    """The names in the company file's activityBar, each once, in its order (the installer's alone: Agentic Works
+    doesn't read it). (None, False) when there's no company file Agentic Works reads or no activityBar in it; (None,
+    True) when it isn't a list of names in ACTIVITY_BAR."""
+    data = company_data()
+    if data is None or "activityBar" not in data:
+        return None, False
+    listed = data["activityBar"]
+    known = dict(ACTIVITY_BAR)
+    if not isinstance(listed, list) or not listed or not all(isinstance(n, str) and n in known for n in listed):
+        return None, True
+    names = []  # type: List[str]
+    for name in listed:
+        if name not in names:
+            names.append(name)
+    return names, False
+
+
 def company_ai_icon() -> Tuple[Optional[Path], bool]:
     """The light file of the company file's icons.ai, as Agentic Works reads it (src/company.js): an .svg named from the
     company file's folder (or a ~/ path), one file or { light, dark }, both there. (None, False) when there's no company
     file Agentic Works reads (a JSON object with a name) or no icons.ai in it; (None, True) when icons.ai is bad."""
-    path = company_file()
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):  # absent or unreadable; not UTF-8 or not JSON (both ValueErrors)
-        return None, False
-    if not isinstance(data, dict) or not isinstance(data.get("name"), str) or not data["name"]:
-        return None, False
-    icons = data.get("icons")
+    data = company_data()
+    icons = data.get("icons") if data else None
     if not isinstance(icons, dict) or "ai" not in icons:
         return None, False
-    folder = Path(os.path.abspath(str(path))).parent  # as path.resolve has it: a symlink is not followed
+    folder = Path(os.path.abspath(str(company_file()))).parent  # as path.resolve has it: a symlink is not followed
 
     def svg(name: object) -> Optional[Path]:
         if not isinstance(name, str) or not name.lower().endswith(".svg"):
@@ -2402,6 +2449,7 @@ apply_icons() {  # the activity bar's icons, the vendor buttons on editor title 
   look_step icons "Icons" vscode-layout "activity bar, editor title bar and panel trimmed" "couldn't write the icon layout; see $LOG"
   case $STEP_RESULT:$HELPER_OUT in
     skipped:*"already has an icon layout"*) step_say "to hide an icon, a title-bar button or a panel tab yourself, right-click it" ;;
+    done:?*) step_say "$HELPER_OUT" ;;  # the company file's activity bar, or why it wasn't used (note 102)
   esac
 }
 
