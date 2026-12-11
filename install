@@ -35,24 +35,34 @@
 set -u
 
 # Agentic Works' version and its .vsix's SHA-256: written in by `make release`. A copy without them refuses the Agentic Works step.
-AGENTIC_WORKS_VERSION="1.1.37"
-AGENTIC_WORKS_SHA256="ce0b766a7c0848bf5ee8072b0b0f34eaf5de08ffe57a685b49d25ef8e0cd9f78"
+AGENTIC_WORKS_VERSION="1.1.38"
+AGENTIC_WORKS_SHA256="e229f8bb8b067a3bfab528dd9c64657d6c43ca1edbadfd8989e414d86bae095c"
 AGENTIC_WORKS_ID="agenticworks.agentic-works"
 AGENTIC_WORKS_VSIX_URL=${AGENTIC_WORKS_INSTALL_VSIX_URL:-"https://github.com/agenticworks-cloud/agentic-works/releases/download/v$AGENTIC_WORKS_VERSION/agentic-works-$AGENTIC_WORKS_VERSION.vsix"}
 LATEST_INSTALLER="https://github.com/agenticworks-cloud/agentic-works/releases/latest/download/agentic-works-install.sh"
 STANDALONE="seanahn.perch seanahn.chirp seanahn.jay seanahn.kestrel-prs seanahn.gannet"  # the extensions Agentic Works replaces
-COMPANIONS="anthropic.claude-code openai.chatgpt seanahn.perch-audio"  # Perch runs claude and codex through these
+COMPANIONS="anthropic.claude-code openai.chatgpt agenticworks.agentic-works-audio"  # Perch runs claude and codex through
+# these two; Agentic Works Audio is its microphone
+OLD_AUDIO="seanahn.perch-audio"  # what Agentic Works Audio replaces: removed once it is in
 GH_KEY="https://cli.github.com/packages/githubcli-archive-keyring.gpg"
 GH_RPM_REPO="https://cli.github.com/packages/rpm/gh-cli.repo"
 APT_DIR=${AGENTIC_WORKS_INSTALL_APT_DIR:-/etc/apt}
 
-STEP_NAMES="vscode path launcher profile standalone extension companions claude git github homebrew settings icons open"  # what --skip accepts, in run order
+STEP_NAMES="vscode path launcher profile standalone extension companions claude skillpacks git github homebrew settings icons open"  # what --skip accepts, in run order
 SUPPORTED="macOS (arm64, x86_64); Ubuntu 22.04+ and Debian-based Linux; RHEL/Rocky 8 and 9; Fedora"
 MAC_CODE="/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"
 DOWNLOAD_URL="https://code.visualstudio.com/download"
 HOMEBREW_INSTALLER="https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"
 CLAUDE_INSTALLER=${AGENTIC_WORKS_INSTALL_CLAUDE_INSTALLER:-"https://claude.ai/install.sh"}
 MS_KEY="https://packages.microsoft.com/keys/microsoft.asc"
+# The skill packs (note 116): `<plugin>@<marketplace>|<repo>` words, repeated from parts/agents/src/skillPacks.js (a test
+# keeps them equal). Only Trivialpowers stays on. Superpowers has no Codex plugin yet; Trivialpowers' Codex plugin is
+# `superpowers@superpowers-dev`, which stays on there too.
+SKILLPACKS_CLAUDE="trivialpowers@trivialpowers-dev|agenticworks-cloud/trivialpowers superpowers@claude-plugins-official|anthropics/claude-plugins-official pstack@open-pstack|ericlitman/open-pstack"
+SKILLPACKS_CODEX="superpowers@superpowers-dev|agenticworks-cloud/trivialpowers pstack@open-pstack|ericlitman/open-pstack"
+SKILLPACKS_CLAUDE_OFF="superpowers@claude-plugins-official pstack@open-pstack"
+SKILLPACKS_CODEX_OFF="pstack@open-pstack"
+SKILLPACKS_CLAUDE_ON="trivialpowers@trivialpowers-dev"
 ORIG_PATH=$PATH  # the PATH a new terminal would have, before this run adds to it
 
 DRY_RUN=0
@@ -68,6 +78,7 @@ NAME="Agentic Works"  # --name NAME: on Linux, whose VS Code of its own this is 
 ICON_FILE=""  # --icon FILE: on Linux, the PNG or SVG the desktop entry shows
 OWN=0  # 1 on Linux: Agentic Works' own VS Code, on the folders below; the user's own VS Code is never called
 SLUG="" OWN_ROOT="" OWN_DATA="" OWN_EXT="" OWN_SHARED=""
+OWN_HELPER=""  # <root>/agentic-works-install-helper: the launcher step keeps the helper there for the launcher's ai-icon
 CODEBASE_SEARCH=0  # --codebase-search: agents.codebaseIndex.enabled true in the settings step; else the walkthrough offers it
 TEAMS_APP=""       # --teams-app <clientId>:<tenant>: the Teams sign-in's company app, for the settings step
 SKIPS=" "
@@ -331,6 +342,7 @@ set_own_folders() {  # on Linux: Agentic Works' own VS Code's folders, for NAME 
   SLUG=$(slug_of "$NAME")
   OWN_ROOT="$OWN_HOME/$SLUG"
   OWN_DATA="$OWN_ROOT/data" OWN_EXT="$OWN_ROOT/extensions" OWN_SHARED="$OWN_ROOT/shared"
+  OWN_HELPER="$OWN_ROOT/agentic-works-install-helper"
   CODE_DATA=""  # as root too: the own folders are what VS Code's CLI is given
   [ "$DRY_RUN" = 1 ] || mkdir -p "$OWN_DATA" "$OWN_EXT" "$OWN_SHARED"
 }
@@ -953,7 +965,7 @@ install_agentic_works_vsix() {  # $1 = temp dir: download this release's .vsix t
     AGENTIC_WORKS_ERROR="the download did not match its checksum — run the installer again"
   elif ! code_cli --install-extension "$vsix"; then
     # Agentic Works' extension pack is its companions, which VS Code fetches from the Marketplace as it installs Agentic Works.
-    AGENTIC_WORKS_ERROR="VS Code couldn't install it; it also fetches Claude Code, ChatGPT and Perch's audio from the"
+    AGENTIC_WORKS_ERROR="VS Code couldn't install it; it also fetches Claude Code, ChatGPT and Agentic Works Audio from the"
     AGENTIC_WORKS_ERROR="$AGENTIC_WORKS_ERROR Marketplace, which may be unreachable from here — see $LOG"
   fi
   [ -z "$AGENTIC_WORKS_ERROR" ]
@@ -1008,8 +1020,8 @@ ensure_agentic_works() {  # this release's Agentic Works: installed, upgraded ov
   fi
 }
 
-ensure_companions() {  # Claude Code and ChatGPT (Perch runs their claude and codex) and Perch's audio, by id
-  local installed="" id missing="" failed="" agents=""
+ensure_companions() {  # Claude Code and ChatGPT (Perch runs their claude and codex), Agentic Works Audio, by id
+  local installed="" id missing="" failed="" agents="" audio_in=1 old="" note=""
   skipped companions "Companions" && return 0
   step_begin "Companions"
   if [ -n "$CLASH" ]; then
@@ -1025,25 +1037,38 @@ ensure_companions() {  # Claude Code and ChatGPT (Perch runs their claude and co
   for id in $COMPANIONS; do
     installed_version "$id" "$installed" > /dev/null || missing="$missing $id"
   done
-  if [ -z "$missing" ]; then
-    step_end already
-    return 0
-  fi
   for id in $missing; do
     code_cli --install-extension "$id" || failed="$failed $id"
   done
+  # Agentic Works Audio replaces Perch Audio: the old one goes once the new one is in (a dry run counts it as in).
+  case "$failed " in *" agenticworks.agentic-works-audio "*) audio_in=0 ;; esac
+  if [ "$audio_in" = 1 ] && installed_version "$OLD_AUDIO" "$installed" > /dev/null; then
+    old=1
+    if code_cli --uninstall-extension "$OLD_AUDIO"; then
+      note="removed $OLD_AUDIO, which Agentic Works Audio replaces"
+    else
+      note="$OLD_AUDIO is still installed (see $LOG): Agentic Works Audio removes it when it starts"
+    fi
+  fi
+  if [ -z "$missing" ] && [ -z "$old" ]; then
+    step_end already
+    return 0
+  fi
   case $failed in
     *anthropic.claude-code*|*openai.chatgpt*)
       agents="; Perch's tabs need Claude Code or ChatGPT to run an agent"
       [ "$AGENTIC_WORKS_IN_PLACE" = 0 ] || agents="; Agentic Works works, but${agents#;}" ;;
   esac
+  [ -z "$note" ] || note="; $note"
   # shellcheck disable=SC2086
   if [ "$DRY_RUN" = 1 ]; then
     step_end done "dry run"
   elif [ -n "$failed" ]; then
-    step_end failed "$(commas $failed) didn't install (see $LOG)$agents"
+    step_end failed "$(commas $failed) didn't install (see $LOG)$agents$note"
+  elif [ -z "$missing" ]; then
+    step_end done "${note#; }"
   else
-    step_end done "installed $(commas $missing)"
+    step_end done "installed $(commas $missing)$note"
   fi
 }
 
@@ -1058,6 +1083,7 @@ launcher_text() {  # the launcher script: the code found now, written in; if tha
   printf 'code=%q\ndata=%q\next=%q\nshared=%q\n' "$CODE" "$OWN_DATA" "$OWN_EXT" "$OWN_SHARED"
   printf 'own=%q\n' "$OWN_HOME"  # its bin/code, and any other name's, runs a launcher: never taken for VS Code
   printf 'slug=%q\n' "$SLUG"
+  printf 'helper=%q\n' "$OWN_HELPER"  # the installer's helper, kept by the launcher step: its ai-icon, below
   cat <<'EOF_LAUNCHER'
 if [ "${1:-}" = --print-folders ]; then
   printf 'data=%s\nextensions=%s\nshared=%s\n' "$data" "$ext" "$shared"
@@ -1079,6 +1105,13 @@ EOF_CODE
     printf "VS Code isn't installed; install it from https://code.visualstudio.com/download\n" >&2
     exit 1
   fi
+fi
+# The company's mark on the AI activity bar (note 101): VS Code reads that icon as a window starts, from each installed
+# Agentic Works' own file, which a .vsix brings as the bird. With a company file, the installer's ai-icon puts the mark
+# in first, so a start after a hand install shows it too. It prints nothing and never keeps VS Code from starting.
+company=${AGENTIC_WORKS_COMPANY_FILE:-$HOME/.config/agentic-works/company.json}
+if [ -f "$company" ] && [ -f "$helper" ] && python=$(command -v python3); then
+  AGENTIC_WORKS_VSCODE_EXTENSIONS_DIR=$ext "$python" "$helper" ai-icon < /dev/null > /dev/null 2>&1 || :
 fi
 # The dock: VS Code started with this names its windows' class "$slug"_code, the desktop entry's StartupWMClass, so
 # they show under its icon, apart from the user's own VS Code's. Agentic Works keeps it from what it starts.
@@ -1109,7 +1142,7 @@ file_sum() {  # $1 = a file: its SHA-256, or nothing
 }
 
 ensure_launcher() {
-  local label="Launcher" icon_src icon="vscode" kind other stale="" launcher_now desktop_now shim_now changed=0 restart=0
+  local label="Launcher" icon_src icon="vscode" kind other stale="" launcher_now desktop_now shim_now helper_src changed=0 restart=0
   [ "$OWN" = 1 ] || return 0
   skipped launcher "$label" && return 0
   LAUNCHER="$HOME/.local/bin/$SLUG"
@@ -1153,6 +1186,11 @@ ensure_launcher() {
   if [ "$(cat "$OWN_ROOT/bin/code" 2> /dev/null)" != "$shim_now" ]; then
     { mkdir -p "$OWN_ROOT/bin" && printf '%s\n' "$shim_now" > "$OWN_ROOT/bin/code" && chmod 755 "$OWN_ROOT/bin/code"; } \
       2>> "$LOG" || { step_end failed "couldn't write $OWN_ROOT/bin/code"; return 0; }
+    changed=1
+  fi
+  # the helper, kept for the launcher, which runs its ai-icon as it starts VS Code (note 107): this installer's own
+  if helper_src=$(helper_path) && [ -f "$helper_src" ] && [ "$(file_sum "$helper_src")" != "$(file_sum "$OWN_HELPER")" ]; then
+    cat "$helper_src" > "$OWN_HELPER" 2>> "$LOG" || { step_end failed "couldn't write $OWN_HELPER"; return 0; }
     changed=1
   fi
   if [ "$(cat "$DESKTOP" 2> /dev/null)" != "$desktop_now" ]; then
@@ -1251,6 +1289,248 @@ ensure_claude() {  # Claude Code's CLI, from Anthropic's installer (user-level: 
     step_end done "installed"
   else
     step_end failed "installed in ~/.local/bin, but $(shell_profile) couldn't be written, so a new terminal won't find it"
+  fi
+}
+
+# ---- the skill packs (note 116): Trivialpowers, Superpowers and pstack installed, Trivialpowers alone on -------------
+
+SP_WARNINGS=0  # this step's warnings: each is a line under it, and none fails the step or the run
+SP_IN="" SP_OFFED="" SP_ONED=""  # what the step did, for its line: installed, turned off, turned on
+SP_CODEX=""    # the codex to use, found once
+
+sp_warn() {  # $1 = text
+  SP_WARNINGS=$((SP_WARNINGS + 1))
+  step_say "warning: $1"
+}
+
+sp_flat() {  # a program's JSON list on stdin, as one line without whitespace
+  tr -d ' \n\r\t'
+}
+
+sp_state() {  # $1 = a flattened list, $2 = plugin id, $3 = the key of its id ("id" or "pluginId"): true|false|unknown|absent
+  local key="\"$3\":\"$2\"" rest obj
+  case $1 in *"$key"*) ;; *) printf 'absent'; return 0 ;; esac
+  rest=${1#*"$key"}
+  obj=${rest%%\}*}
+  case $obj in
+    *'"enabled":false'*) printf 'false' ;;
+    *'"enabled":true'*) printf 'true' ;;
+    *) printf 'unknown' ;;
+  esac
+}
+
+sp_listed() {  # $1 = a program's output, $2 = a name: true when the name is a word in it
+  printf '%s\n' "$1" | grep -qFw -- "$2"
+}
+
+sp_cmd() {  # $1 = the program, then its arguments: run and logged; a failure warns and is false
+  local shown
+  run "$@" && return 0
+  shown=$*
+  sp_warn "$shown failed (see $LOG)"
+  return 1
+}
+
+sp_codex_path() {  # the codex to use: one on the PATH, else the ChatGPT extension's own; empty when there is none
+  local dir found=""
+  if have codex; then printf 'codex'; return 0; fi
+  for dir in "$OWN_EXT" "$HOME/.vscode/extensions"; do
+    [ -n "$dir" ] || continue
+    for found in "$dir"/openai.chatgpt-*/bin/*/codex; do
+      [ -f "$found" ] && [ -x "$found" ] && { printf '%s' "$found"; return 0; }
+    done
+  done
+  return 0
+}
+
+sp_toml_plain() {  # $1 = a line inside a table: true when it is blank, a comment, or a single-line `key = value`
+  local t=${1#"${1%%[![:space:]]*}"} v
+  case $t in ''|'#'*) return 0 ;; esac
+  case $t in [A-Za-z0-9_\"\']*=*) ;; *) return 1 ;; esac
+  v=${t#*=}
+  v=${v#"${v%%[![:space:]]*}"}
+  case $v in *'"""'*|*"'''"*) return 1 ;; esac
+  case $v in "["*) case $v in *"]"*) ;; *) return 1 ;; esac ;; esac
+  case $v in "{"*) case $v in *"}"*) ;; *) return 1 ;; esac ;; esac
+  return 0
+}
+
+sp_toml_disable() {  # $1 = config.toml, $2 = plugin id: `enabled = false` in [plugins."<id>"], nothing else touched.
+  # 0: written; 2: already so; 1: nothing written because the id is in the file in a spelling not edited here, its
+  # table holds more than single-line `key = value` lines, or `enabled` is a quoted key there; 3: couldn't write. A
+  # symlink is followed, 40 links at most (a loop is 3); the mode is kept.
+  local file=$1 id=$2 header="[plugins.\"$2\"]" line trimmed i n at=-1 end last eol="" tail_nl=1 out="" content=""
+  local lead rest ws val value tail_c link tmp hops=0
+  local -a lines=()
+  while [ -L "$file" ]; do
+    hops=$((hops + 1))
+    [ "$hops" -le 40 ] || return 3
+    link=$(readlink "$file") || return 3
+    case $link in /*) file=$link ;; *) file="${file%/*}/$link" ;; esac
+  done
+  if [ -f "$file" ]; then
+    while IFS= read -r line || { [ -n "$line" ] && tail_nl=0; }; do
+      case $line in *$'\r') eol=$'\r'; line=${line%$'\r'} ;; esac
+      lines[${#lines[@]}]=$line
+    done < "$file"
+  fi
+  n=${#lines[@]}
+  for ((i = 0; i < n; i++)); do
+    trimmed=${lines[i]//[$' \t']/}
+    [ "$trimmed" = "$header" ] && { at=$i; break; }
+  done
+  if [ "$at" -lt 0 ]; then
+    content=$(printf '%s\n' "${lines[@]+"${lines[@]}"}")
+    case $content in *"$id"*) return 1 ;; esac
+    if [ "$n" -gt 0 ]; then
+      [ -z "${lines[n-1]//[$' \t']/}" ] || lines[${#lines[@]}]=""
+    fi
+    lines[${#lines[@]}]="$header"
+    lines[${#lines[@]}]="enabled = false"
+  else
+    end=$n
+    for ((i = at + 1; i < n; i++)); do
+      trimmed=${lines[i]#"${lines[i]%%[![:space:]]*}"}
+      case $trimmed in "["*) end=$i; break ;; esac
+      sp_toml_plain "${lines[i]}" || return 1
+      # `"enabled"` is the key `enabled` too: another `enabled = false` would make it twice, which TOML refuses
+      case $trimmed in \"enabled\"[[:space:]=]*|\'enabled\'[[:space:]=]*) return 1 ;; esac
+    done
+    last=-1
+    for ((i = at + 1; i < end; i++)); do
+      trimmed=${lines[i]#"${lines[i]%%[![:space:]]*}"}
+      case $trimmed in
+        enabled[[:space:]=]*) last=$i; break ;;
+      esac
+    done
+    if [ "$last" -ge 0 ]; then
+      line=${lines[last]}
+      lead=${line%%=*}
+      rest=${line#*=}
+      ws=${rest%%[![:space:]]*}
+      val=${rest#"$ws"}
+      value=${val%%[[:space:]#]*}
+      tail_c=${val#"$value"}
+      [ "$value" = false ] && return 2
+      lines[last]="$lead=${ws}false$tail_c"
+    else
+      last=$end
+      while [ "$last" -gt $((at + 1)) ] && [ -z "${lines[last-1]//[$' \t']/}" ]; do last=$((last - 1)); done
+      for ((i = n; i > last; i--)); do lines[i]=${lines[i-1]}; done
+      lines[last]="enabled = false"
+    fi
+  fi
+  n=${#lines[@]}
+  for ((i = 0; i < n; i++)); do
+    out="$out${lines[i]}"
+    if [ "$i" -lt $((n - 1)) ] || [ "$tail_nl" = 1 ]; then out="$out$eol"$'\n'; fi
+  done
+  mkdir -p "${file%/*}" 2>> "$LOG" || return 3
+  tmp="$file.agentic-works-tmp"
+  if [ -f "$file" ]; then cp -p "$file" "$tmp" 2>> "$LOG" || { rm -f "$tmp"; return 3; }; fi  # the file's own mode
+  if printf '%s' "$out" > "$tmp" 2>> "$LOG" && mv "$tmp" "$file" 2>> "$LOG"; then return 0; fi
+  rm -f "$tmp"
+  return 3
+}
+
+sp_claude() {  # Claude Code: marketplaces added if missing, plugins installed if missing, then all but Trivialpowers off
+  local list markets entry id repo market state failed="" on_state
+  if [ "$DRY_RUN" = 1 ]; then
+    for entry in $SKILLPACKS_CLAUDE; do
+      run claude plugin marketplace add "${entry#*|}"
+      run claude plugin install "${entry%%|*}"
+    done
+    for id in $SKILLPACKS_CLAUDE_OFF; do run claude plugin disable "$id"; done
+    return 0
+  fi
+  have claude || { step_say "Claude Code: claude isn't on the PATH, so its packs are left out"; return 0; }
+  list=$(claude plugin list --json 2>> "$LOG" < /dev/null | sp_flat)
+  case $list in
+    "["*"]") ;;
+    *) sp_warn "couldn't read claude's plugin list, so Claude Code's packs are left as they are (see $LOG)"; return 0 ;;
+  esac
+  markets=$(claude plugin marketplace list 2>> "$LOG" < /dev/null)
+  for entry in $SKILLPACKS_CLAUDE; do
+    id=${entry%%|*} repo=${entry#*|} market=${id#*@}
+    state=$(sp_state "$list" "$id" id)
+    if [ "$state" = absent ]; then
+      sp_listed "$markets" "$market" || sp_cmd claude plugin marketplace add "$repo" || { failed="$failed $id"; continue; }
+      if sp_cmd claude plugin install "$id"; then SP_IN="$SP_IN ${id%%@*}"; else failed="$failed $id"; fi
+    fi
+  done
+  list=$(claude plugin list --json 2>> "$LOG" < /dev/null | sp_flat)
+  for id in $SKILLPACKS_CLAUDE_OFF; do
+    case " $failed " in *" $id "*) continue ;; esac
+    [ "$(sp_state "$list" "$id" id)" = false ] || { sp_cmd claude plugin disable "$id" && SP_OFFED="$SP_OFFED ${id%%@*}"; }
+  done
+  on_state=$(sp_state "$list" "$SKILLPACKS_CLAUDE_ON" id)
+  [ "$on_state" != false ] || { sp_cmd claude plugin enable "$SKILLPACKS_CLAUDE_ON" && SP_ONED="$SP_ONED ${SKILLPACKS_CLAUDE_ON%%@*}"; }
+  return 0
+}
+
+sp_codex() {  # Codex: the same, but it has no disable command: `enabled = false` in config.toml for all but Trivialpowers
+  local codex list markets entry id repo market config failed=""
+  if [ "$DRY_RUN" = 1 ]; then
+    for entry in $SKILLPACKS_CODEX; do
+      run codex plugin marketplace add "${entry#*|}"
+      run codex plugin add "${entry%%|*}"
+    done
+    for id in $SKILLPACKS_CODEX_OFF; do step_say "\$ set enabled = false in [plugins.\"$id\"] of ${CODEX_HOME:-$HOME/.codex}/config.toml"; done
+    step_say "Codex: Superpowers has no Codex plugin yet, so it is left out"
+    return 0
+  fi
+  codex=$SP_CODEX
+  if [ -z "$codex" ]; then step_say "Codex: not found (not on the PATH, nor in the ChatGPT extension), so its packs are left out"; return 0; fi
+  step_say "Codex: Superpowers has no Codex plugin yet, so it is left out"
+  list=$("$codex" plugin list --json 2>> "$LOG" < /dev/null | sp_flat)
+  case $list in
+    *'"installed":['*) ;;
+    *) sp_warn "couldn't read codex's plugin list, so Codex's packs are left as they are (see $LOG)"; return 0 ;;
+  esac
+  markets=$("$codex" plugin marketplace list 2>> "$LOG" < /dev/null)
+  for entry in $SKILLPACKS_CODEX; do
+    id=${entry%%|*} repo=${entry#*|} market=${id#*@}
+    [ "$(sp_state "$list" "$id" pluginId)" = absent ] || continue
+    sp_listed "$markets" "$market" || sp_cmd "$codex" plugin marketplace add "$repo" || { failed="$failed $id"; continue; }
+    if sp_cmd "$codex" plugin add "$id"; then SP_IN="$SP_IN ${id%%@*}/Codex"; else failed="$failed $id"; fi
+  done
+  config="${CODEX_HOME:-$HOME/.codex}/config.toml"
+  for id in $SKILLPACKS_CODEX_OFF; do
+    case " $failed " in *" $id "*) continue ;; esac
+    sp_toml_disable "$config" "$id"
+    case $? in
+      0) SP_OFFED="$SP_OFFED ${id%%@*}/Codex" ;;
+      1) sp_warn "$id is in $config in a spelling or a table that is not edited here (expected the header [plugins.\"$id\"], single-line key = value lines only, and enabled unquoted); it is left as it is" ;;
+      3) sp_warn "couldn't write $config" ;;
+    esac
+  done
+  return 0
+}
+
+ensure_skill_packs() {  # Claude Code's and Codex's packs; every failure is a warning, the install goes on
+  local label="Skill packs"
+  [ -n "$CLASH" ] && return 0
+  skipped skillpacks "$label" && return 0
+  step_begin "$label"
+  SP_WARNINGS=0 SP_IN="" SP_OFFED="" SP_ONED="" SP_CODEX=$(sp_codex_path)
+  if [ "$DRY_RUN" != 1 ] && [ -z "$SP_CODEX" ] && ! have claude; then
+    step_end skipped "neither claude nor codex was found"
+    return 0
+  fi
+  sp_claude
+  sp_codex
+  if [ "$DRY_RUN" = 1 ]; then
+    step_end done "dry run"
+  elif [ "$SP_WARNINGS" -gt 0 ]; then
+    step_end done "$SP_WARNINGS warning$([ "$SP_WARNINGS" = 1 ] || printf s); see $LOG"
+  elif [ -z "$SP_IN$SP_OFFED$SP_ONED" ]; then
+    step_end already
+  else
+    local said=""
+    [ -z "$SP_IN" ] || said="installed $(commas $SP_IN)"
+    [ -z "$SP_OFFED" ] || said="${said:+$said; }turned off $(commas $SP_OFFED)"
+    [ -z "$SP_ONED" ] || said="${said:+$said; }turned on $(commas $SP_ONED)"
+    step_end done "$said"
   fi
 }
 
@@ -1507,6 +1787,7 @@ SHOWN_VIEWLETS = [
     "workbench.view.extensions",
     "workbench.view.extension.perch",
     "workbench.view.extension.chirp",
+    "workbench.view.extension.pigeon",
     "workbench.view.extension.jay",
 ]
 VENDOR_VIEWLETS = ["workbench.view.extension.claude-sidebar", "workbench.view.extension.claude-sessions-sidebar"]
@@ -1523,6 +1804,7 @@ ACTIVITY_BAR = [
     ("extensions", "workbench.view.extensions"),
     ("ai", "workbench.view.extension.perch"),
     ("teams", "workbench.view.extension.chirp"),
+    ("email", "workbench.view.extension.pigeon"),
     ("jira", "workbench.view.extension.jay"),
     ("repos", "workbench.view.extension.gannet"),
 ]
@@ -2143,7 +2425,7 @@ def cmd_vscode_no_onboarding(_args: argparse.Namespace) -> int:
 # The company's own mark on the AI activity bar (note 101): VS Code takes that icon from Agentic Works' manifest, as this
 # file in its folder (the bird as shipped), and reads it as a window starts. Agentic Works copies its company file's
 # icons.ai over it as it starts, shown from the start after; the installer does it before the first.
-AGENTIC_WORKS_FOLDERS = "agenticworks.agentic-works-*"  # an installed Agentic Works, as VS Code names its folder
+AGENTIC_WORKS_FOLDERS = "agenticworks.agentic-works-[0-9]*"  # an installed Agentic Works, as VS Code names its folder
 AI_ICON = Path("parts", "agents", "media", "ai.svg")
 BAD_AI_ICON = "the company file's icons.ai isn't an .svg file beside it, or { light, dark } of them"
 
@@ -2742,6 +3024,7 @@ main() {  # the steps, in order
   ensure_launcher
   ensure_companions
   ensure_claude
+  ensure_skill_packs
   ensure_git
   ensure_github
   ensure_homebrew_path
