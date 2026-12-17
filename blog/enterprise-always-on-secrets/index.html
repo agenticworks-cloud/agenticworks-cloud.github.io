@@ -129,15 +129,15 @@ to rotate, and you can tell the agent how to use the file, as in case 2.</p>
 <h3>Chats, mail and tickets</h3>
 
 <p>Here the agent should still finish the job. Say Mia sends you the staging keys in a Teams chat, and you ask the
-agent to use them. The agent reads the chat through the ms365 server, the MCP server for Microsoft 365. In the
+agent to use them. The agent reads the chat through an MCP server for Microsoft 365 (M365). In the
 diagram, <code>secret-mcp-filter</code> is shorthand for three parts working as one: a wrapper in front of the MCP
 server, which hides the keys in its answers; a holder, which keeps their values in memory and asks you before one is
 used; and a small command, which puts a value into one of the agent's commands.</p>
 
 <pre class="uml">
- +------+        +-------------+                        +-------------------+              +--------------+
- | user |        | Claude Code |                        | secret-mcp-filter |              | ms365 server |
- +------+        +-------------+                        +-------------------+              +--------------+
+ +------+        +-------------+                        +-------------------+              +-------------+
+ | user |        | Claude Code |                        | secret-mcp-filter |              | M365 server |
+ +------+        +-------------+                        +-------------------+              +-------------+
     |                   |                                         |                               |
     |-- 1: prompt -----&gt;|                                         |                               |
     |                   |-- 2: MCP call -------------------------&gt;|                               |
@@ -160,7 +160,7 @@ used; and a small command, which puts a value into one of the agent's commands.<
 <ol>
 <li>You ask: "use Mia's keys and configure the cluster".</li>
 <li>The agent reads Mia's chat with an MCP call, which goes to secret-mcp-filter.</li>
-<li>The filter passes the call on to the ms365 server.</li>
+<li>The filter passes the call on to the M365 server.</li>
 <li>The answer comes back with the keys in plain text.</li>
 <li>The filter hides the keys and holds their values, each under a handle.</li>
 <li>The agent gets the answer with placeholders in place of the keys, such as
