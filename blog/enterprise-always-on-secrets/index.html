@@ -54,8 +54,8 @@ what a tool gave back to the model.</p>
   access key into this conversation. Treat it as exposed, and rotate
   it in IAM.</pre>
 
-<p>The key is in the conversation, so the model has it, and so does the session's history on disk. But you can see
-that, and the agent says so: rotate it. An exposure you know about is one you can fix.</p>
+<p>The key is in the conversation, so the model has it, and so does the session's history on disk. But
+<strong>you can see that, and the agent says so: rotate it</strong>. An exposure you know about is one you can fix.</p>
 
 <h2>2. A key in a file, and a careful prompt</h2>
 
@@ -75,7 +75,7 @@ that, and the agent says so: rotate it. An exposure you know about is one you ca
   Done: both values went from the file to the AWS CLI.</pre>
 
 <p>The values went from the file to the AWS CLI through the shell. The tools gave back nothing, so the model saw
-nothing. This is safe, but only because you knew the layout and wrote the prompt with care.</p>
+nothing. <strong>This is safe</strong>, but only because you knew the layout and wrote the prompt with care.</p>
 
 <h2>3. A key in a file the agent doesn't know</h2>
 
@@ -99,8 +99,9 @@ opens the file.</p>
 
   Done: the AWS CLI is configured for us-west-2.</pre>
 
-<p>The tool gave back the whole file, so the key went to the model, and the model then wrote it into commands of its
-own. It is in the session's history too. And the end of the exchange says nothing about it. In our tries, that is how
+<p>The tool gave back the whole file, so <strong>the key went to the model</strong>, and the model then wrote it into
+commands of its own. It is in the session's history too. And <strong>the end of the exchange says nothing about
+it</strong>. In our tries, that is how
 it went most of the time: the job done, and no word that the key reached the model, so nobody rotates it. Case 3 is
 case 1 without the warning.</p>
 
@@ -178,6 +179,9 @@ used; and a small command, which puts a value into one of the agent's commands.<
 <p>The model saw placeholders and handles, never the keys. The values went into the one command you allowed, and its
 output was checked on the way back. The values live only in memory, in the holder, never in a file. Where the
 filter isn't set up in front of a server, the check does the same hiding at step 7.</p>
+
+<p>The actual flows are a lot more sophisticated than this. The diagram is simplified only to give you a basic
+understanding of how it works.</p>
 
 <h2>The difference</h2>
 
