@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Enterprise always-on agents, and the secrets that pass through them - Agentic Works</title>
-<meta name="description" content="Three small cases of where a secret goes when a coding agent reads it, and how Agentic Works keeps the value from the model but not from the work.">
+<title>Enterprise always-on agents, and the secrets that pass through them</title>
+<meta name="description" content="Three small cases of where a secret goes when a coding agent reads it, and how to keep the value from the model but not from the work.">
 <meta property="og:type" content="article">
 <meta property="og:title" content="Enterprise always-on agents, and the secrets that pass through them">
-<meta property="og:description" content="Three small cases of where a secret goes when a coding agent reads it, and how Agentic Works keeps the value from the model but not from the work.">
+<meta property="og:description" content="Three small cases of where a secret goes when a coding agent reads it, and how to keep the value from the model but not from the work.">
 <meta property="og:url" content="https://agenticworks.cloud/blog/enterprise-always-on-secrets/">
 <style>body{font:16px/1.6 system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem}
 h1{font-size:1.9rem;line-height:1.25;margin:.5rem 0 .25rem}
@@ -18,7 +18,7 @@ pre.uml{font-size:12px;line-height:1.25}
 .nav,.date{color:#666}
 li{margin:.25rem 0}</style></head>
 <body>
-<p class="nav"><a href="/">Agentic Works</a> / <a href="/blog/">Blog</a></p>
+<p class="nav"><a href="/">Home</a> / <a href="/blog/">Blog</a></p>
 <h1>Enterprise always-on agents, and the secrets that pass through them</h1>
 <p class="date">December 17, 2026</p>
 
@@ -30,7 +30,7 @@ repositories, and other people's secrets pass through all of them: a key a colle
 ticket, a password in a config file someone sent. The agent's tools will touch them. What matters is which of them
 reach the model.</p>
 
-<p>Here are three small cases with Claude Code as it works out of the box, then what Agentic Works does about them.
+<p>Here are three small cases with Claude Code as it works out of the box, then a better way to handle them.
 None of this is a flaw of one model: any agent that reads something sends what it read to its model. The exchanges
 are shortened, and they use AWS's published example key, never a real one. In them, <code>&gt;</code> is what you
 type, <code>Read</code> and <code>Bash</code> are the agent's tool calls, and a line starting with <code>|</code> is
@@ -105,33 +105,34 @@ case 1 without the warning.</p>
 <h2>4. Enterprise always-on: keep the value from the model, not from the work</h2>
 
 <p>An always-on agent can't count on case 2. Nobody writes a careful prompt for every chat it reads, and nobody
-watches every tool call. So Agentic Works handles secrets where they come in: in what a tool gives back, before the
+watches every tool call. So handle secrets where they come in: in what a tool gives back, before the
 model reads it.</p>
 
 <h3>Files and commands</h3>
 
-<p>Agentic Works' secret check reads every tool result first. Run case 3 with it on, and this is all the model gets:</p>
+<p>Put a secret check between the tools and the model: it reads every tool result before the model does. Run case 3
+with it on, and this is all the model gets:</p>
 
 <pre>&gt; Configure the AWS CLI with the keys in ~/vendor-creds.txt.
 
   Let me look at the file first.
 
   Read ~/vendor-creds.txt
-  | [Output withheld by Agentic Works' secret check: it held an
-  |  AWS access key and a secret assignment.]</pre>
+  | [Output withheld by the secret check: it held an AWS access
+  |  key and a secret assignment.]</pre>
 
 <p>The agent is also told not to try to read it another way, and to ask you if it needs it. The turn stops there, and
-you see why: <code>Kept from the agent: an AWS access key and a secret assignment, in the output of Read.</code>, with
-Not a secret, Show and Why? beside it. The key never reached the model, so there is nothing to rotate, and you can
-tell the agent how to use the file, as in case 2.</p>
+you see why: <code>Kept from the agent: an AWS access key and a secret assignment, in the output of Read.</code> You
+can still look at the output yourself, or mark it as not a secret. The key never reached the model, so there is nothing
+to rotate, and you can tell the agent how to use the file, as in case 2.</p>
 
 <h3>Chats, mail and tickets</h3>
 
 <p>Here the agent should still finish the job. Say Mia sends you the staging keys in a Teams chat, and you ask the
 agent to use them. The agent reads the chat through the ms365 server, the MCP server for Microsoft 365. In the
-diagram, <code>secret-mcp-filter</code> is shorthand for three parts of Agentic Works working as one:
-<code>aw-mcp-filter</code>, a wrapper in front of the MCP server; the VS Code window, which holds the values in memory
-and asks you before one is used; and <code>aw-secret</code>, which puts a value into one command.</p>
+diagram, <code>secret-mcp-filter</code> is shorthand for three parts working as one: a wrapper in front of the MCP
+server, which hides the keys in its answers; a holder, which keeps their values in memory and asks you before one is
+used; and a small command, which puts a value into one of the agent's commands.</p>
 
 <pre class="uml">
  +------+        +-------------+                        +-------------------+              +--------------+
@@ -147,7 +148,7 @@ and asks you before one is used; and <code>aw-secret</code>, which puts a value 
     |                   |&lt;.. 6: hidden answer ....................|                               |
     |                   |---+ 7: check                            |                               |
     |                   |&lt;--+                                     |                               |
-    |                   |-- 8: Bash: aw-secret k7q2xm, m4tq7b ---&gt;|                               |
+    |                   |-- 8: Bash using k7q2xm, m4tq7b --------&gt;|                               |
     |                   |                                         |---+ 9: run with both values   |
     |                   |                                         |&lt;--+                           |
     |                   |&lt;.. 10: output ..........................|                               |
@@ -165,7 +166,7 @@ and asks you before one is used; and <code>aw-secret</code>, which puts a value 
 <li>The agent gets the answer with placeholders in place of the keys, such as
 <code>[secret hidden: AWS access key, handle k7q2xm]</code>.</li>
 <li>The check finds nothing left to hide.</li>
-<li>The agent runs one Bash command that calls <code>aw-secret</code> once for each handle.</li>
+<li>The agent runs one Bash command that asks for each value by its handle.</li>
 <li>Both values go into that command only, once you allow it, and the command runs.</li>
 <li>The output comes back: the cluster is configured.</li>
 <li>The check finds no held value in the output.</li>
@@ -173,7 +174,7 @@ and asks you before one is used; and <code>aw-secret</code>, which puts a value 
 </ol>
 
 <p>The model saw placeholders and handles, never the keys. The values went into the one command you allowed, and its
-output was checked on the way back. The values live only in memory, in the VS Code window, never in a file. Where the
+output was checked on the way back. The values live only in memory, in the holder, never in a file. Where the
 filter isn't set up in front of a server, the check does the same hiding at step 7.</p>
 
 <h2>The difference</h2>
@@ -181,8 +182,5 @@ filter isn't set up in front of a server, the check does the same hiding at step
 <p>Personal always-on agents get a computer of their own. An enterprise always-on agent works in your company's
 systems all day, and it doesn't need to see a key to use one. It needs the value kept from the model, and each use of
 it to be one command a person said yes to.</p>
-
-<p>Agentic Works is a VS Code extension with Claude Code and Codex tabs, Teams, Jira &amp; Confluence, pull requests
-and GitHub repos. <a href="/">Install it</a> on a Mac or Linux desktop.</p>
 </body>
 </html>
