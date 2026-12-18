@@ -35,8 +35,8 @@
 set -u
 
 # Agentic Works' version and its .vsix's SHA-256: written in by `make release`. A copy without them refuses the Agentic Works step.
-AGENTIC_WORKS_VERSION="1.1.46"
-AGENTIC_WORKS_SHA256="6107ad123e47b5c331f6ad770e88a78e7bd6791b1edea0ef6381cbd96a06f372"
+AGENTIC_WORKS_VERSION="1.1.47"
+AGENTIC_WORKS_SHA256="4e0990e6aa3151ec71270499f4f7c7c0d667b918b08b8907db3d95737f0a4db6"
 AGENTIC_WORKS_ID="agenticworks.agentic-works"
 AGENTIC_WORKS_VSIX_URL=${AGENTIC_WORKS_INSTALL_VSIX_URL:-"https://github.com/agenticworks-cloud/agentic-works/releases/download/v$AGENTIC_WORKS_VERSION/agentic-works-$AGENTIC_WORKS_VERSION.vsix"}
 LATEST_INSTALLER="https://github.com/agenticworks-cloud/agentic-works/releases/latest/download/agentic-works-install.sh"
@@ -651,6 +651,11 @@ ensure_path() {  # `code` on PATH for this run and, through one marked block in 
   else
     step_end failed "couldn't write $profile"
   fi
+}
+
+kept_folder() {  # $1 = a slug: true when it names a folder Agentic Works keeps in ~/.local/share/agentic-works (note 131)
+  case $1 in jira | codeindex | voice | secret-check | secret-windows | copies-open) return 0 ;; esac
+  return 1
 }
 
 # ---- --profile: a VS Code profile of its own -------------------------------------------------------------------
@@ -2946,6 +2951,10 @@ parse_args() {
       --name)
         [ $# -ge 2 ] && profile_name_ok "$2" && [ -n "$(slug_of "$2")" ] || {  # a letter or digit: its folders' name
           printf "agentic-works-install: --name needs a name: letters, digits, spaces, dots, dashes, underscores; up to 40; a letter or digit in it\n" >&2
+          exit 2
+        }
+        kept_folder "$(slug_of "$2")" && {
+          printf 'agentic-works-install: --name %s would share a folder Agentic Works keeps in ~/.local/share/agentic-works; choose another name\n' "$2" >&2
           exit 2
         }
         NAME=$2
